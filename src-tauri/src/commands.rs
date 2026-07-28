@@ -341,17 +341,20 @@ pub async fn export_concat(segments: Vec<ExportSegment>, format: String) -> Resu
         let mgr = ToolManager::new();
         let media = MediaProcessor::new(mgr.clone());
         let output_dir = mgr.output_dir();
-        let ext = match format.as_str() {
-            "mkv" => "mkv",
-            "mov" => "mov",
-            _ => "mp4",
+        let (ext, audio_only) = match format.as_str() {
+            "mkv" => ("mkv", false),
+            "mov" => ("mov", false),
+            "mp3" => ("mp3", true),
+            "wav" => ("wav", true),
+            "m4a" => ("m4a", true),
+            _ => ("mp4", false),
         };
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let output = output_dir.join(format!("export_{}.{}", stamp, ext));
-        let result = media.export_concat(&segments, &output, |_| {})?;
+        let result = media.export_concat(&segments, &output, audio_only, |_| {})?;
         Ok(result.display().to_string())
     })
     .await

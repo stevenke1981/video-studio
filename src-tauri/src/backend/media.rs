@@ -474,6 +474,7 @@ impl MediaProcessor {
         &self,
         segments: &[ExportSegment],
         output: &Path,
+        audio_only: bool,
         mut on_log: F,
     ) -> Result<PathBuf, String> {
         if segments.is_empty() {
@@ -493,29 +494,48 @@ impl MediaProcessor {
                 .arg(&seg.src);
         }
 
-        // [0:v][0:a][1:v][1:a]...concat=n=N:v=1:a=1[outv][outa]
-        let mut concat = String::new();
-        for i in 0..segments.len() {
-            concat.push_str(&format!("[{i}:v][{i}:a]"));
-        }
-        let filter = format!("{concat}concat=n={}:v=1:a=1[outv][outa]", segments.len());
-
-        cmd.arg("-filter_complex")
-            .arg(&filter)
-            .arg("-map")
-            .arg("[outv]")
-            .arg("-map")
-            .arg("[outa]")
-            .arg("-c:v")
-            .arg("libx264")
-            .arg("-preset")
-            .arg("ultrafast")
-            .arg("-c:a")
-            .arg("aac")
-            .arg(output)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-
+        let n = segments.len();
+        let filter = if audio_only {
+            // [0:a][1:a]...concat=n=N:v=0:a=1[outa]
+            let mut concat = String::new();
+            for i in 0..n {
+                concat.push_str(&format!("[{i}:a]"));
+            }
+            let filter = format!("{concat}concat=n={n}:v=0:a=1[outa]");
+            let codec = match output.extension().and_then(|e| e.to_str()).unwrap_or("") {
+                "mp3" => "libmp3lame",
+                "wav" => "pcm_s16le",
+                _ => "aac",
+            };
+            cmd.arg("-filter_complex")
+                .arg(&filter)
+                .arg("-map")
+                .arg("[outa]")
+                .arg("-c:a")
+                .arg(codec);
+            filter
+        } else {
+            // [0:v][0:a][1:v][1:a]...concat=n=N:v=1:a=1[outv][outa]
+            let mut concat = String::new();
+            for i in 0..n {
+                concat.push_str(&format!("[{i}:v][{i}:a]"));
+            }
+            let filter = format!("{concat}concat=n={n}:v=1:a=1[outv][outa]");
+            cmd.arg("-filter_complex")
+                .arg(&filter)
+                .arg("-map")
+                .arg("[outv]")
+                .arg("-map")
+                .arg("[outa]")
+                .arg("-c:v")
+                .arg("libx264")
+                .arg("-preset")
+                .arg("ultrafast")
+                .arg("-c:a")
+                .arg("aac");
+            filter
+        };
+        cmd.arg(output).stdout(Stdio::null()).stderr(Stdio::piped());
         on_log(&format!("  指令: ffmpeg -filter_complex \"{}\"", filter));
 
         let out = cmd
@@ -643,7 +663,7 @@ mod e2e_tests {
             .collect();
         let export_path = output_dir.join("e2e_export.mp4");
         let exported = media
-            .export_concat(&export_segments, &export_path, |m| eprintln!("  {}", m))
+            .export_concat(&export_segments, &export_path, false, |m| eprintln!("  {}", m))
             .expect("export_concat failed");
         assert!(exported.exists(), "exported file missing");
         eprintln!("✓ 匯出完成: {}", exported.display());

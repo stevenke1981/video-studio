@@ -213,6 +213,9 @@
           <option value="mp4">MP4</option>
           <option value="mkv">MKV</option>
           <option value="mov">MOV</option>
+          <option value="mp3">MP3（音訊）</option>
+          <option value="wav">WAV（音訊）</option>
+          <option value="m4a">M4A（音訊）</option>
         </select>
         <button type="button" class="btn btn-primary" id="btnExportVideo">⬇ 匯出影片</button>
       </div>
@@ -235,11 +238,27 @@
             <div id="splitParams" class="split-params"></div>
             <button type="button" class="btn btn-ghost split-btn" id="btnDoSplit">✂ 分割成節點</button>
           </div>
+          <div class="side-section" id="nodeProps" hidden>
+            <div class="side-title">所選節點</div>
+            <label class="param-label">標題<input id="propTitle" type="text" /></label>
+            <label class="param-label">起點（秒）<input id="propStart" type="number" min="0" step="0.1" /></label>
+            <label class="param-label">終點（秒）<input id="propEnd" type="number" min="0" step="0.1" /></label>
+            <div class="prop-src" id="propSrc"></div>
+          </div>
         </aside>
         <div id="nodeCanvas">
           <div id="nodeWorld">
             <svg id="wireLayer" width="20000" height="20000"></svg>
           </div>
+        </div>
+      </div>
+      <div class="preview-modal" id="previewModal" hidden>
+        <div class="preview-box">
+          <div class="preview-head">
+            <span id="previewTitle">預覽</span>
+            <button type="button" class="preview-close" id="btnClosePreview" title="關閉">✕</button>
+          </div>
+          <video id="previewVideo" controls></video>
         </div>
       </div>
     </main>

@@ -7,7 +7,7 @@
    P4 匯出（DAG 拓撲排序 → FFmpeg concat）
    ════════════════════════════════════════════════════════════ */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -110,7 +110,7 @@ function buildNodeEl(n) {
   el.dataset.id = n.id;
   el.innerHTML = `
     <div class="node-port node-in" data-port="in" title="輸入"></div>
-    <div class="node-head"><span class="node-title"></span></div>
+    <div class="node-head"><span class="node-title"></span><button class="node-play" title="預覽播放">▶</button></div>
     <div class="node-body">
       <div class="node-thumb">▣</div>
       <div class="node-meta"></div>
@@ -159,6 +159,7 @@ function render() {
   applyView();
   renderNodes();
   renderWires();
+  renderNodeProps();
 }
 
 function renderSources() {
@@ -182,6 +183,58 @@ function renderSources() {
       renderSources();
     });
     list.appendChild(li);
+  }
+}
+
+/* ---------- selected-node properties (trim) ---------- */
+function renderNodeProps() {
+  const panel = document.getElementById("nodeProps");
+  if (!panel) return;
+  if (selNodes.size !== 1) {
+    panel.hidden = true;
+    return;
+  }
+  const n = nodes.find((x) => x.id === [...selNodes][0]);
+  if (!n) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const title = document.getElementById("propTitle");
+  const start = document.getElementById("propStart");
+  const end = document.getElementById("propEnd");
+  const src = document.getElementById("propSrc");
+  if (title && document.activeElement !== title) title.value = n.title;
+  if (start && document.activeElement !== start) start.value = Number.isFinite(n.start) ? +n.start.toFixed(2) : 0;
+  if (end && document.activeElement !== end) end.value = Number.isFinite(n.end) ? +n.end.toFixed(2) : 0;
+  if (src) src.textContent = n.src ? baseName(n.src) : "（無來源）";
+}
+
+async function applyPropEdit() {
+  if (selNodes.size !== 1) return;
+  const n = nodes.find((x) => x.id === [...selNodes][0]);
+  if (!n) return;
+  const title = document.getElementById("propTitle");
+  const start = document.getElementById("propStart");
+  const end = document.getElementById("propEnd");
+  if (title) n.title = title.value;
+  const s = parseFloat(start?.value);
+  const e = parseFloat(end?.value);
+  if (!Number.isNaN(s)) n.start = Math.max(0, s);
+  if (!Number.isNaN(e)) n.end = Math.max(n.start, e);
+  n.duration = Math.max(0, n.end - n.start);
+  render();
+  if (n.src) {
+    try {
+      const thumbs = await invoke("extract_thumbnails", {
+        path: n.src,
+        times: [Math.max(0, (n.start + n.end) / 2)],
+      });
+      n.thumb = thumbs[0] || "";
+      render();
+    } catch (err) {
+      /* thumbnail refresh is best-effort */
+    }
   }
 }
 
@@ -436,6 +489,41 @@ async function doExport() {
   }
 }
 
+/* ---------- node preview playback ---------- */
+function previewNode(id) {
+  const n = nodes.find((x) => x.id === id);
+  if (!n || !n.src) {
+    alert("此節點沒有來源檔案，無法預覽");
+    return;
+  }
+  const modal = document.getElementById("previewModal");
+  const video = document.getElementById("previewVideo");
+  const title = document.getElementById("previewTitle");
+  if (!modal || !video) return;
+
+  const url = convertFileSrc(n.src);
+  const start = n.start || 0;
+  const end = n.end || 0;
+  video.src = end > start ? `${url}#t=${start},${end}` : url;
+  video.ontimeupdate = () => {
+    if (end > start && video.currentTime >= end) video.pause();
+  };
+  if (title) title.textContent = `${n.title}（${fmtTime(start)}–${fmtTime(end)}）`;
+  modal.hidden = false;
+  video.play().catch(() => {});
+}
+
+function closePreview() {
+  const modal = document.getElementById("previewModal");
+  const video = document.getElementById("previewVideo");
+  if (video) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+  if (modal) modal.hidden = true;
+}
+
 /* ---------- temp wire while dragging ---------- */
 function removeTempWire() {
   const t = wireLayer.querySelector("#tempWire");
@@ -461,10 +549,16 @@ function drawTempWire(e) {
 /* ---------- interaction ---------- */
 function onMouseDown(e) {
   if (e.button !== 0) return;
+  const playEl = e.target.closest(".node-play");
   const portEl = e.target.closest(".node-port");
   const nodeEl = e.target.closest(".node");
   const wireEl = e.target.closest(".wire");
 
+  if (playEl && nodeEl) {
+    previewNode(nodeEl.dataset.id);
+    e.preventDefault();
+    return;
+  }
   if (portEl && portEl.dataset.port === "out" && nodeEl) {
     selectNone();
     drag = { mode: "wire", fromId: nodeEl.dataset.id };
@@ -611,6 +705,15 @@ export function initEditor() {
   document.getElementById("btnDoSplit")?.addEventListener("click", doSplit);
   document.getElementById("splitMethod")?.addEventListener("change", updateSplitParams);
   document.getElementById("btnExportVideo")?.addEventListener("click", doExport);
+
+  document.getElementById("btnClosePreview")?.addEventListener("click", closePreview);
+  document.getElementById("previewModal")?.addEventListener("mousedown", (e) => {
+    if (e.target.id === "previewModal") closePreview();
+  });
+
+  document.getElementById("propTitle")?.addEventListener("input", applyPropEdit);
+  document.getElementById("propStart")?.addEventListener("change", applyPropEdit);
+  document.getElementById("propEnd")?.addEventListener("change", applyPropEdit);
 
   const pathInput = document.getElementById("srcPathInput");
   pathInput?.addEventListener("keydown", (e) => {
