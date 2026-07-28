@@ -23,8 +23,6 @@ var TauriEvent;
     TauriEvent["WINDOW_SCALE_FACTOR_CHANGED"] = "tauri://scale-change";
     TauriEvent["WINDOW_THEME_CHANGED"] = "tauri://theme-changed";
     TauriEvent["WINDOW_CREATED"] = "tauri://window-created";
-    TauriEvent["WINDOW_SUSPENDED"] = "tauri://suspended";
-    TauriEvent["WINDOW_RESUMED"] = "tauri://resumed";
     TauriEvent["WEBVIEW_CREATED"] = "tauri://webview-created";
     TauriEvent["DRAG_ENTER"] = "tauri://drag-enter";
     TauriEvent["DRAG_OVER"] = "tauri://drag-over";
@@ -40,7 +38,6 @@ var TauriEvent;
  * @returns
  */
 async function _unlisten(event, eventId) {
-    window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener(event, eventId);
     await invoke('plugin:event|unlisten', {
         event,
         eventId
@@ -109,7 +106,8 @@ async function listen(event, handler, options) {
  */
 async function once(event, handler, options) {
     return listen(event, (eventData) => {
-        void _unlisten(event, eventData.id);
+        // eslint-disable-next-line @typescript-eslint/no-floating-promises
+        _unlisten(event, eventData.id);
         handler(eventData);
     }, options);
 }
