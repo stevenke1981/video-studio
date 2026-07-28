@@ -1,0 +1,18 @@
+/node_modules
+/target
+/src-tauri/target
+Outputs/
+tools/*.exe
+tools/*.zip
+*.pyc
+__pycache__/
+dist/
+
+# Local tool / agent state
+.opencode/
+.qwen/
+
+# Temporary build/run logs and debug artifacts
+*.log
+ffprobe-repro.json
+ffprobe-repro.err

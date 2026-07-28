@@ -1,0 +1,282 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
+
+use crate::backend::downloader::{DownloadOptions, DownloadProgress, Downloader, OutputFormat, Quality, VideoInfo};
+use crate::backend::media::{MediaInfo, MediaProcessor};
+use crate::backend::playlist::{PlaylistInfo, PlaylistParser};
+use crate::backend::tools::{ToolManager, ToolStatusEntry};
+
+/// Global stop flag for download cancellation.
+static STOP_FLAG: AtomicBool = AtomicBool::new(false);
+
+// ─── Event payloads ───────────────────────────────────────────────────────────
+
+#[derive(Clone, Serialize)]
+struct ProgressPayload {
+    percent: f64,
+    speed: String,
+    eta: String,
+    size: String,
+}
+
+#[derive(Clone, Serialize)]
+struct LogPayload {
+    message: String,
+}
+
+#[derive(Clone, Serialize)]
+struct CompletePayload {
+    files: Vec<String>,
+    count: usize,
+}
+
+#[derive(Clone, Serialize)]
+struct ErrorPayload {
+    message: String,
+}
+
+#[derive(Clone, Serialize)]
+struct ToolProgressPayload {
+    tool: String,
+    percent: f64,
+}
+
+// ─── Request struct ───────────────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+pub struct DownloadRequest {
+    pub urls: Vec<String>,
+    pub quality: String,
+    pub format: String,
+    pub subtitles: bool,
+    pub split_chapters: bool,
+    pub clip_start: Option<String>,
+    pub clip_end: Option<String>,
+}
+
+// ─── Commands ─────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn initialize() -> Result<Vec<ToolStatusEntry>, String> {
+    let mgr = ToolManager::new();
+    Ok(mgr.check_status())
+}
+
+#[tauri::command]
+pub async fn update_tools(app: AppHandle) -> Result<(), String> {
+    let mgr = ToolManager::new();
+    let status = mgr.check_status();
+
+    for entry in status {
+        if let crate::backend::tools::ToolStatus::Missing(_) = entry.status {
+            let tool_name = entry.name.clone();
+            let app_clone = app.clone();
+            let mgr_clone = mgr.clone();
+
+            // Download in blocking task since it uses reqwest::blocking
+            let result = tokio::task::spawn_blocking(move || {
+                mgr_clone.download_tool(&tool_name, |percent| {
+                    let _ = app_clone.emit(
+                        "tool-progress",
+                        ToolProgressPayload {
+                            tool: tool_name.clone(),
+                            percent,
+                        },
+                    );
+                })
+            })
+            .await
+            .map_err(|e| format!("Task join error: {}", e))?;
+
+            result?;
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn fetch_info(url: String) -> Result<VideoInfo, String> {
+    tokio::task::spawn_blocking(move || {
+        let mgr = ToolManager::new();
+        let downloader = Downloader::new(mgr);
+        downloader.fetch_metadata(&url)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
+
+#[tauri::command]
+pub async fn parse_playlist(url: String) -> Result<PlaylistInfo, String> {
+    tokio::task::spawn_blocking(move || {
+        let mgr = ToolManager::new();
+        let parser = PlaylistParser::new(mgr);
+        parser.parse(&url)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
+
+#[tauri::command]
+pub fn start_download(app: AppHandle, opts: DownloadRequest) -> Result<(), String> {
+    // Reset stop flag
+    STOP_FLAG.store(false, Ordering::SeqCst);
+
+    let mgr = ToolManager::new();
+    let output_dir = mgr.output_dir();
+
+    let download_opts = DownloadOptions {
+        urls: opts.urls,
+        quality: Quality::from_str(&opts.quality),
+        format: OutputFormat::from_str(&opts.format),
+        download_subtitles: opts.subtitles,
+        split_chapters: opts.split_chapters,
+        clip_start: opts.clip_start,
+        clip_end: opts.clip_end,
+        output_dir: output_dir.clone(),
+    };
+
+    // Spawn a blocking thread for the download (yt-dlp is a subprocess)
+    std::thread::spawn(move || {
+        let downloader = Downloader::new(mgr.clone());
+
+        let app_progress = app.clone();
+        let app_log = app.clone();
+        let app_log_chapters = app.clone();
+        let app_complete = app.clone();
+        let app_error = app.clone();
+
+        let result = downloader.run_download(
+            &download_opts,
+            &STOP_FLAG,
+            move |progress: DownloadProgress| {
+                let _ = app_progress.emit(
+                    "download-progress",
+                    ProgressPayload {
+                        percent: progress.percent,
+                        speed: progress.speed,
+                        eta: progress.eta,
+                        size: progress.size,
+                    },
+                );
+            },
+            move |msg: &str| {
+                let _ = app_log.emit(
+                    "download-log",
+                    LogPayload {
+                        message: msg.to_string(),
+                    },
+                );
+            },
+        );
+
+        match result {
+            Ok(files) => {
+                // If split_chapters is requested, split each downloaded file
+                let mut final_files: Vec<String> = Vec::new();
+
+                if download_opts.split_chapters {
+                    let media = MediaProcessor::new(mgr.clone());
+                    for file in &files {
+                        // Try to get chapters from the video metadata
+                        if let Ok(info) = downloader.fetch_metadata(
+                            &download_opts.urls.first().cloned().unwrap_or_default(),
+                        ) {
+                            let chapters = info.chapters.unwrap_or_else(|| {
+                                info.description
+                                    .as_deref()
+                                    .map(Downloader::parse_chapters_from_description)
+                                    .unwrap_or_default()
+                            });
+
+                            if !chapters.is_empty() {
+                                let app_log2 = app_log_chapters.clone();
+                                match media.split_chapters(
+                                    file,
+                                    &chapters,
+                                    &output_dir,
+                                    &download_opts.format,
+                                    |msg| {
+                                        let _ = app_log2.emit(
+                                            "download-log",
+                                            LogPayload { message: msg.to_string() },
+                                        );
+                                    },
+                                ) {
+                                    Ok(split_files) => {
+                                        for f in split_files {
+                                            final_files.push(f.display().to_string());
+                                        }
+                                    }
+                                    Err(e) => {
+                                        let _ = app_log_chapters.emit(
+                                            "download-log",
+                                            LogPayload {
+                                                message: format!("⚠ 章節分割失敗: {}", e),
+                                            },
+                                        );
+                                        final_files.push(file.display().to_string());
+                                    }
+                                }
+                            } else {
+                                final_files.push(file.display().to_string());
+                            }
+                        } else {
+                            final_files.push(file.display().to_string());
+                        }
+                    }
+                } else {
+                    final_files = files.iter().map(|f| f.display().to_string()).collect();
+                }
+
+                let count = final_files.len();
+                let _ = app_complete.emit(
+                    "download-complete",
+                    CompletePayload {
+                        files: final_files,
+                        count,
+                    },
+                );
+            }
+            Err(e) => {
+                let _ = app_error.emit(
+                    "download-error",
+                    ErrorPayload {
+                        message: e.to_string(),
+                    },
+                );
+            }
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn stop_download() {
+    STOP_FLAG.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn open_output_folder() -> Result<(), String> {
+    let mgr = ToolManager::new();
+    let dir = mgr.output_dir();
+    open::that(&dir).map_err(|e| format!("開啟資料夾失敗: {}", e))
+}
+
+#[tauri::command]
+pub fn probe_media(path: String) -> Result<MediaInfo, String> {
+    MediaProcessor::new(ToolManager::new()).probe_info(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+pub fn open_containing_folder(path: String) -> Result<(), String> {
+    let file = std::path::Path::new(&path);
+    let parent = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| format!("無法取得所在資料夾：{}", path))?;
+    open::that(parent).map_err(|e| format!("開啟資料夾失敗: {}", e))
+}

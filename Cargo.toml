@@ -1,0 +1,15 @@
+# Video Studio 全能影音下載器 — Rust Workspace
+#
+# GUI 變體:
+#   - Tauri 2:  src-tauri/ (Rust backend) + src/ (Web frontend)
+#   - Dioxus:   gui-dioxus/ (純 Rust, RSX)
+#   - Qt:       gui-qt/ (純 Rust + CXX-Qt/QML)
+#
+# 開發:
+#   Tauri:  npm run dev
+#   Dioxus: cargo run -p video-studio-dioxus
+#   Qt:     cargo run -p video-studio-qt   (需 Qt 6 與 MSVC 環境)
+
+[workspace]
+members = ["src-tauri", "gui-dioxus", "gui-qt"]
+resolver = "2"

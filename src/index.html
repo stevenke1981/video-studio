@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Video Studio 全能影音下載器</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2389B4FA'/%3E%3Cpath d='M16 7v12m0 0l-5-5m5 5l5-5M9 24h14' stroke='%231E1E2E' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "@tauri-apps/api/core": "./vendor/@tauri-apps/api/core.js",
+        "@tauri-apps/api/event": "./vendor/@tauri-apps/api/event.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app">
+
+    <!-- ══════════════ Sidebar ══════════════ -->
+    <aside class="sidebar">
+      <header class="brand">
+        <div class="brand-mark" aria-hidden="true">⤓</div>
+        <div class="brand-text">
+          <h1 class="brand-name">Video <span>Studio</span></h1>
+          <p class="brand-sub">全能影音下載器</p>
+        </div>
+      </header>
+
+      <nav class="nav" aria-label="主要導覽">
+        <button type="button" class="nav-btn active">🎬 影音下載</button>
+        <button type="button" class="nav-btn" disabled title="即將推出">🔊 TTS 語音</button>
+        <button type="button" class="nav-btn" disabled title="即將推出">🎤 聲音複製</button>
+        <button type="button" class="nav-btn" disabled title="即將推出">📝 字幕工具</button>
+        <button type="button" class="nav-btn" disabled title="即將推出">🧰 工具箱</button>
+      </nav>
+
+      <footer class="sidebar-footer">
+        <div class="tools-box">
+          <div class="tools-head">
+            <span class="tools-title">工具狀態</span>
+            <span class="tools-summary" id="toolsSummary">檢查中…</span>
+          </div>
+          <ul class="tools-list" id="toolsList">
+            <li class="tool-item"><span class="tool-name">正在檢查相依工具…</span></li>
+          </ul>
+          <button type="button" class="btn btn-tools" id="btnUpdateTools">🔄 更新工具</button>
+        </div>
+        <p class="version">Video Studio · v1.0.0</p>
+      </footer>
+    </aside>
+
+    <!-- ══════════════ Main ══════════════ -->
+    <main class="main">
+
+      <!-- URL input -->
+      <section class="card url-card" aria-label="影片網址">
+        <div class="card-label-row">
+          <label class="card-label" for="urlInput">影片網址</label>
+          <span class="label-hint">（每行一個，支援批次下載）</span>
+        </div>
+        <textarea
+          id="urlInput"
+          rows="3"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="https://www.youtube.com/watch?v=…&#10;https://www.bilibili.com/video/BV…&#10;支援 YouTube、Bilibili 等數千個網站；播放清單網址會自動展開"
+        ></textarea>
+      </section>
+
+      <!-- Options bar -->
+      <section class="card options-card" aria-label="下載選項">
+        <div class="field">
+          <span class="field-label">畫質</span>
+          <select id="qualitySelect">
+            <option value="auto" selected>自動</option>
+            <option value="2160p">4K（2160p）</option>
+            <option value="1440p">2K（1440p）</option>
+            <option value="1080p">1080p</option>
+            <option value="720p">720p</option>
+            <option value="480p">480p</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <span class="field-label">格式</span>
+          <select id="formatSelect">
+            <option value="mp4" selected>MP4</option>
+            <option value="mp3">MP3</option>
+            <option value="wav">WAV</option>
+            <option value="wmv">WMV</option>
+            <option value="mkv">MKV</option>
+            <option value="mov">MOV</option>
+          </select>
+        </div>
+
+        <label class="check">
+          <input type="checkbox" id="subtitlesCheck" />
+          <span class="box" aria-hidden="true"></span>
+          <span>字幕</span>
+        </label>
+
+        <label class="check">
+          <input type="checkbox" id="chaptersCheck" />
+          <span class="box" aria-hidden="true"></span>
+          <span>章節分割</span>
+        </label>
+
+        <div class="field clip-field">
+          <span class="field-label">時間剪裁</span>
+          <div class="clip-row">
+            <label class="clip-item">開始
+              <input type="text" id="clipStart" class="clip-input" placeholder="hh:mm:ss" spellcheck="false" />
+            </label>
+            <span class="clip-sep" aria-hidden="true">–</span>
+            <label class="clip-item">結束
+              <input type="text" id="clipEnd" class="clip-input" placeholder="hh:mm:ss" spellcheck="false" />
+            </label>
+          </div>
+        </div>
+
+        <div class="options-actions">
+          <button type="button" class="btn btn-ghost" id="btnFetchInfo">🔍 取得資訊</button>
+          <button type="button" class="btn btn-primary" id="btnDownload">⬇ 開始下載</button>
+        </div>
+      </section>
+
+      <!-- Progress + Log | Thumbnail -->
+      <div class="content-row">
+
+        <section class="card progress-card" id="progressCard" aria-label="下載進度">
+          <div class="progress-head">
+            <h2 class="video-title" id="videoTitle">尚無影片資訊</h2>
+            <div class="progress-meta">
+              <span id="metaSpeed"></span>
+              <span id="metaEta"></span>
+              <span id="metaSize"></span>
+            </div>
+          </div>
+
+          <div class="progress-track" role="progressbar" aria-label="下載進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressTrack">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+
+          <div class="progress-row">
+            <span class="progress-percent" id="progressPercent">0%</span>
+            <p class="status" id="statusText" data-state="idle">就緒 — 貼上網址後點擊「開始下載」</p>
+          </div>
+
+          <div class="log-wrap">
+            <div class="log-head">
+              <span class="log-title">執行記錄</span>
+              <button type="button" class="btn btn-mini" id="btnOpenFolder">📂 開啟資料夾</button>
+            </div>
+            <div class="log" id="logArea" role="log" aria-live="polite"></div>
+          </div>
+        </section>
+
+        <aside class="card thumb-card" aria-label="影片預覽">
+          <h3 class="panel-label">🖼 預覽</h3>
+          <div class="thumb-frame">
+            <img id="thumbImg" alt="影片縮圖" hidden />
+            <div class="thumb-placeholder" id="thumbPlaceholder">
+              <span class="thumb-placeholder-glyph" aria-hidden="true">▣</span>
+              尚無預覽
+            </div>
+          </div>
+          <div class="thumb-badges" id="thumbBadges"></div>
+
+          <div class="platforms">
+            <h4 class="panel-label small">支援平台</h4>
+            <ul class="platform-chips">
+              <li>YouTube</li>
+              <li>Bilibili</li>
+              <li>X（Twitter）</li>
+              <li>Instagram</li>
+              <li>TikTok</li>
+              <li>抖音</li>
+              <li>小紅書</li>
+              <li>快手</li>
+              <li>微博</li>
+              <li>愛奇藝</li>
+              <li>優酷</li>
+              <li>騰訊視頻</li>
+              <li>芒果TV</li>
+            </ul>
+            <p class="platform-note">…以及所有 yt-dlp 支援的網站</p>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Download result / media info -->
+      <section class="card result-panel" id="resultPanel" aria-label="下載結果" hidden>
+        <div class="result-head">
+          <h3 class="panel-label">✅ 下載完成 / 影片資訊</h3>
+        </div>
+        <div class="result-body" id="resultBody"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ══════════════ Playlist dialog ══════════════ -->
+  <div class="modal-overlay" id="playlistModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="playlistTitle">
+      <header class="modal-head">
+        <div class="modal-titles">
+          <h2 id="playlistTitle">播放清單</h2>
+          <p class="modal-sub" id="playlistMeta">共 0 項</p>
+        </div>
+        <button type="button" class="modal-close" id="btnClosePlaylist" aria-label="關閉">✕</button>
+      </header>
+
+      <div class="modal-toolbar">
+        <div class="pager">
+          <button type="button" class="btn btn-mini" id="btnPrevPage">‹ 上一頁</button>
+          <span class="page-info" id="pageInfo">第 1/1 頁</span>
+          <button type="button" class="btn btn-mini" id="btnNextPage">下一頁 ›</button>
+        </div>
+        <div class="select-tools">
+          <button type="button" class="btn btn-mini" id="btnSelectPage">全選本頁</button>
+          <button type="button" class="btn btn-mini" id="btnDeselectPage">取消本頁</button>
+          <button type="button" class="btn btn-mini" id="btnSelectAll">全選所有</button>
+          <button type="button" class="btn btn-mini" id="btnDeselectAll">取消全選</button>
+        </div>
+      </div>
+
+      <ul class="playlist" id="playlistItems"></ul>
+
+      <footer class="modal-foot">
+        <span class="selected-count" id="selectedCount">已選取 0 項</span>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="btnCancelPlaylist">取消</button>
+          <button type="button" class="btn btn-primary" id="btnConfirmPlaylist">下載選取的 0 項</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- ══════════════ Tools install dialog ══════════════ -->
+  <div class="modal-overlay" id="toolsModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="toolsModalTitle">
+      <header class="modal-head">
+        <div class="modal-titles">
+          <h2 id="toolsModalTitle">⚙ 需要安裝相依工具</h2>
+          <p class="modal-sub" id="toolsModalSub">偵測到 0 個工具尚未安裝</p>
+        </div>
+      </header>
+
+      <div class="tools-modal-body">
+        <p class="tools-modal-desc">
+          首次使用需下載 yt-dlp、FFmpeg、Deno 等工具，用於影片下載與處理。安裝完成後即可正常使用。
+        </p>
+        <ul class="tools-list tools-modal-list" id="toolsModalList"></ul>
+      </div>
+
+      <footer class="modal-foot">
+        <span></span>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="btnToolsLater">稍後再說</button>
+          <button type="button" class="btn btn-primary" id="btnToolsInstall">⬇ 立即安裝</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>
