@@ -3,6 +3,8 @@ use dioxus::prelude::*;
 #[derive(Props, Clone, PartialEq)]
 pub struct SidebarProps {
     pub tools_ready: bool,
+    pub view: String,
+    pub on_navigate: EventHandler<String>,
     pub on_update_tools: EventHandler<()>,
 }
 
@@ -10,6 +12,13 @@ pub struct SidebarProps {
 pub fn Sidebar(props: SidebarProps) -> Element {
     let status_color = if props.tools_ready { "#A6E3A1" } else { "#F38BA8" };
     let status_text = if props.tools_ready { "✓ 工具就緒" } else { "✗ 缺少工具" };
+
+    let is_download = props.view == "download";
+    let is_editor = props.view == "editor";
+
+    let nav_active = "padding: 10px 12px; border-radius: 8px; background: #2A2D35; color: #CDD6F4; font-size: 14px; cursor: pointer; border: none; text-align: left; width: 100%;";
+    let nav_idle = "padding: 10px 12px; border-radius: 8px; color: #A6ADC8; font-size: 14px; cursor: pointer; background: transparent; border: none; text-align: left; width: 100%;";
+    let nav_disabled = "padding: 10px 12px; border-radius: 8px; color: #6C7086; font-size: 14px; opacity: 0.5; cursor: not-allowed; background: transparent; border: none; text-align: left; width: 100%;";
 
     rsx! {
         div {
@@ -32,20 +41,29 @@ pub fn Sidebar(props: SidebarProps) -> Element {
             div {
                 style: "flex: 1; display: flex; flex-direction: column; gap: 4px;",
 
-                // Active nav item
-                div {
-                    style: "padding: 10px 12px; border-radius: 8px; background: #2A2D35; color: #CDD6F4; font-size: 14px; cursor: pointer;",
+                button {
+                    style: if is_download { nav_active } else { nav_idle },
+                    onclick: move |_| props.on_navigate.call("download".to_string()),
                     "🎬 影音下載"
+                }
+                button {
+                    style: if is_editor { nav_active } else { nav_idle },
+                    onclick: move |_| props.on_navigate.call("editor".to_string()),
+                    "✂ 節點剪輯"
                 }
 
                 // Disabled nav items
-                div {
-                    style: "padding: 10px 12px; border-radius: 8px; color: #6C7086; font-size: 14px; opacity: 0.5; cursor: not-allowed;",
-                    "📋 下載紀錄"
+                button {
+                    style: nav_disabled,
+                    disabled: true,
+                    title: "即將推出",
+                    "🔊 TTS 語音"
                 }
-                div {
-                    style: "padding: 10px 12px; border-radius: 8px; color: #6C7086; font-size: 14px; opacity: 0.5; cursor: not-allowed;",
-                    "⚙ 設定"
+                button {
+                    style: nav_disabled,
+                    disabled: true,
+                    title: "即將推出",
+                    "📝 字幕工具"
                 }
             }
 

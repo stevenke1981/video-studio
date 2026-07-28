@@ -26,6 +26,9 @@ ApplicationWindow {
     readonly property color cRed: "#F38BA8"
     readonly property color cYellow: "#F9E2AF"
 
+    // 目前畫面："download" 或 "editor"
+    property string currentView: "download"
+
     AppModel {
         id: appModel
     }
@@ -142,6 +145,38 @@ ApplicationWindow {
                     font.pixelSize: 12
                 }
 
+                Item { Layout.preferredHeight: 4 }
+
+                // ── 畫面導覽 ──
+                Repeater {
+                    model: [
+                        { label: "🎬 影音下載", view: "download" },
+                        { label: "✂ 節點剪輯", view: "editor" }
+                    ]
+                    delegate: Button {
+                        id: navBtn
+                        Layout.fillWidth: true
+                        text: modelData.label
+                        contentItem: Text {
+                            text: navBtn.text
+                            color: root.currentView === modelData.view ? "#11111B" : cText
+                            font.pixelSize: 13
+                            font.bold: root.currentView === modelData.view
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            implicitHeight: 34
+                            radius: 6
+                            color: root.currentView === modelData.view ? cBlue
+                                 : navBtn.hovered ? cSurface0 : "#262637"
+                            border.color: cSurface1
+                            border.width: 1
+                        }
+                        onClicked: root.currentView = modelData.view
+                    }
+                }
+
                 Item { Layout.preferredHeight: 8 }
 
                 Text {
@@ -197,6 +232,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.margins: 20
             spacing: 14
+            visible: root.currentView === "download"
 
             // URL input
             Rectangle {
@@ -472,6 +508,574 @@ ApplicationWindow {
                                 font.pixelSize: 13
                                 visible: appModel.thumbnailPath.length === 0
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 節點剪輯器畫面 ────────────────────────────────────────────────
+        Item {
+            id: editorView
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: root.currentView === "editor"
+
+            readonly property int nodeW: 184
+            readonly property int nodeH: 118
+
+            // 圖譜狀態（JSON → JS 陣列，隨 qproperty 變動重新解析）
+            property var nodes: JSON.parse(
+                appModel.nodesJson && appModel.nodesJson.length > 0 ? appModel.nodesJson : "[]")
+            property var wires: JSON.parse(
+                appModel.wiresJson && appModel.wiresJson.length > 0 ? appModel.wiresJson : "[]")
+            property var sources: JSON.parse(
+                appModel.sourcesJson && appModel.sourcesJson.length > 0 ? appModel.sourcesJson : "[]")
+            property var selectedNode: (appModel.selectedNodeJson && appModel.selectedNodeJson.length > 0)
+                ? JSON.parse(appModel.selectedNodeJson) : null
+
+            // 平移 / 縮放
+            property real panX: 40
+            property real panY: 30
+            property real zoom: 1.0
+
+            // 拖曳中的即時位置（id → {x,y}），供導線即時重繪
+            property var livePos: ({})
+            // 拉線狀態
+            property var wiring: ({ active: false, fromId: "", mx: 0, my: 0 })
+
+            function activeSourcePath() {
+                for (var i = 0; i < sources.length; i++)
+                    if (sources[i].id === appModel.activeSourceId) return sources[i].path;
+                return "";
+            }
+            function nodeXY(id) {
+                if (livePos[id] !== undefined) return livePos[id];
+                for (var i = 0; i < nodes.length; i++)
+                    if (nodes[i].id === id) return { x: nodes[i].x, y: nodes[i].y };
+                return { x: 0, y: 0 };
+            }
+
+            onNodesChanged: wiresCanvas.requestPaint()
+            onWiresChanged: wiresCanvas.requestPaint()
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 10
+
+                // ── 工具列 ──
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 46
+                    radius: 8
+                    color: "#262637"
+                    border.color: cSurface1
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 8
+
+                        GhostButton { text: "＋ 新增節點"; enabled: !appModel.editorBusy; onClicked: appModel.addNode() }
+                        GhostButton { text: "🗑 刪除選取"; enabled: !appModel.editorBusy; onClicked: appModel.deleteSelected() }
+                        GhostButton { text: "↺ 重置"; enabled: !appModel.editorBusy; onClicked: appModel.resetGraph() }
+
+                        Item { Layout.fillWidth: true }
+
+                        Text {
+                            text: appModel.editorStatus
+                            color: appModel.editorStatus.indexOf("✓") === 0 ? cGreen
+                                 : appModel.editorStatus.indexOf("失敗") >= 0 ? cRed
+                                 : cYellow
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: 360
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Text { text: "匯出格式"; color: cSubtext; font.pixelSize: 11 }
+                        ComboBox {
+                            id: exportFormatBox
+                            Layout.preferredWidth: 120
+                            model: ["MP4", "MKV", "MOV", "MP3（音訊）", "WAV（音訊）", "M4A（音訊）"]
+                            property var values: ["mp4", "mkv", "mov", "mp3", "wav", "m4a"]
+                        }
+                        AccentButton {
+                            text: appModel.editorBusy ? "處理中…" : "⬇ 匯出影片"
+                            accent: cGreen
+                            enabled: !appModel.editorBusy
+                            onClicked: appModel.exportConcat(exportFormatBox.values[exportFormatBox.currentIndex])
+                        }
+                    }
+                }
+
+                // ── 主體：左側面板 + 右側畫布 ──
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 10
+
+                    // 左側面板
+                    Rectangle {
+                        Layout.preferredWidth: 250
+                        Layout.fillHeight: true
+                        radius: 8
+                        color: "#262637"
+                        border.color: cSurface1
+
+                        Flickable {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            contentHeight: sideCol.implicitHeight
+                            clip: true
+
+                            ColumnLayout {
+                                id: sideCol
+                                width: parent.width
+                                spacing: 10
+
+                                // 來源影片
+                                Text { text: "來源影片"; color: cBlue; font.pixelSize: 13; font.bold: true }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    TextField {
+                                        id: srcPathInput
+                                        Layout.fillWidth: true
+                                        placeholderText: "貼上路徑後按 Enter"
+                                        color: cText
+                                        font.pixelSize: 12
+                                        onAccepted: { appModel.importFiles(text); text = ""; }
+                                    }
+                                    GhostButton {
+                                        text: "匯入"
+                                        enabled: !appModel.editorBusy
+                                        onClicked: { appModel.importFiles(srcPathInput.text); srcPathInput.text = ""; }
+                                    }
+                                }
+
+                                ListView {
+                                    id: sourcesList
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Math.min(120, Math.max(28, count * 26))
+                                    clip: true
+                                    model: editorView.sources
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        width: sourcesList.width
+                                        height: 24
+                                        radius: 4
+                                        color: modelData.id === appModel.activeSourceId ? cSurface0 : "transparent"
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 6
+                                            spacing: 6
+                                            Rectangle {
+                                                width: 7; height: 7; radius: 3.5
+                                                color: modelData.id === appModel.activeSourceId ? cGreen : cSurface1
+                                            }
+                                            Text {
+                                                text: modelData.name
+                                                color: cText
+                                                font.pixelSize: 12
+                                                elide: Text.ElideMiddle
+                                                Layout.fillWidth: true
+                                            }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: appModel.setActiveSource(modelData.id)
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: editorView.sources.length === 0 ? "尚未匯入影片" : ""
+                                    color: cSurface1
+                                    font.pixelSize: 11
+                                }
+
+                                Item { Layout.preferredHeight: 4 }
+                                Rectangle { Layout.fillWidth: true; height: 1; color: cSurface1 }
+
+                                // 分割
+                                Text { text: "分割（對選取的來源）"; color: cBlue; font.pixelSize: 13; font.bold: true }
+                                ComboBox {
+                                    id: splitMethod
+                                    Layout.fillWidth: true
+                                    model: ["固定時間間隔", "依章節", "場景偵測", "手動時間範圍"]
+                                    property var values: ["interval", "chapters", "scenes", "ranges"]
+                                }
+                                // 間隔參數
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    visible: splitMethod.currentIndex === 0
+                                    Text { text: "每段秒數"; color: cSubtext; font.pixelSize: 11 }
+                                    TextField { id: paramInterval; Layout.fillWidth: true; text: "10"; color: cText; font.pixelSize: 12 }
+                                }
+                                // 場景參數
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    visible: splitMethod.currentIndex === 2
+                                    Text { text: "靈敏度（0–1，越小切越多）"; color: cSubtext; font.pixelSize: 11 }
+                                    TextField { id: paramThreshold; Layout.fillWidth: true; text: "0.3"; color: cText; font.pixelSize: 12 }
+                                }
+                                // 手動範圍參數
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    visible: splitMethod.currentIndex === 3
+                                    Text { text: "時間範圍（每行一段，如 0-30）"; color: cSubtext; font.pixelSize: 11 }
+                                    TextArea {
+                                        id: paramRanges
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 70
+                                        placeholderText: "0-30\n1:00-2:30"
+                                        color: cText
+                                        font.pixelSize: 12
+                                        wrapMode: TextEdit.Wrap
+                                        background: Rectangle { radius: 4; color: "#11111B"; border.color: cSurface1 }
+                                    }
+                                }
+                                // 章節提示
+                                Text {
+                                    text: "使用影片內建章節分割（無章節則無片段）。"
+                                    color: cSubtext
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                    Layout.fillWidth: true
+                                    visible: splitMethod.currentIndex === 1
+                                }
+                                AccentButton {
+                                    Layout.fillWidth: true
+                                    text: appModel.editorBusy ? "分割中…" : "✂ 分割成節點"
+                                    accent: cYellow
+                                    enabled: !appModel.editorBusy
+                                    onClicked: {
+                                        var p = editorView.activeSourcePath();
+                                        var m = splitMethod.values[splitMethod.currentIndex];
+                                        if (m === "interval") appModel.splitByInterval(p, parseFloat(paramInterval.text) || 10);
+                                        else if (m === "chapters") appModel.splitByChapters(p);
+                                        else if (m === "scenes") appModel.splitByScenes(p, parseFloat(paramThreshold.text) || 0.3);
+                                        else if (m === "ranges") appModel.splitByRanges(p, paramRanges.text);
+                                    }
+                                }
+
+                                Item { Layout.preferredHeight: 4 }
+                                Rectangle { Layout.fillWidth: true; height: 1; color: cSurface1 }
+
+                                // 所選節點（修剪）
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    visible: editorView.selectedNode !== null
+
+                                    Text { text: "所選節點"; color: cBlue; font.pixelSize: 13; font.bold: true }
+                                    Text { text: "標題"; color: cSubtext; font.pixelSize: 11 }
+                                    TextField {
+                                        id: propTitle
+                                        Layout.fillWidth: true
+                                        color: cText
+                                        font.pixelSize: 12
+                                        text: editorView.selectedNode ? editorView.selectedNode.title : ""
+                                    }
+                                    Text { text: "起點（秒）"; color: cSubtext; font.pixelSize: 11 }
+                                    TextField {
+                                        id: propStart
+                                        Layout.fillWidth: true
+                                        color: cText
+                                        font.pixelSize: 12
+                                        text: editorView.selectedNode ? Number(editorView.selectedNode.start).toFixed(2) : "0"
+                                    }
+                                    Text { text: "終點（秒）"; color: cSubtext; font.pixelSize: 11 }
+                                    TextField {
+                                        id: propEnd
+                                        Layout.fillWidth: true
+                                        color: cText
+                                        font.pixelSize: 12
+                                        text: editorView.selectedNode ? Number(editorView.selectedNode.end).toFixed(2) : "0"
+                                    }
+                                    Text {
+                                        text: editorView.selectedNode && editorView.selectedNode.src.length > 0
+                                              ? baseName(editorView.selectedNode.src) : "（無來源）"
+                                        color: cSubtext
+                                        font.pixelSize: 11
+                                        elide: Text.ElideMiddle
+                                        Layout.fillWidth: true
+                                    }
+                                    AccentButton {
+                                        Layout.fillWidth: true
+                                        text: "套用修剪"
+                                        accent: cBlue
+                                        enabled: editorView.selectedNode !== null
+                                        onClicked: appModel.updateNodeTrim(
+                                            editorView.selectedNode.id,
+                                            propTitle.text,
+                                            parseFloat(propStart.text) || 0,
+                                            parseFloat(propEnd.text) || 0)
+                                    }
+                                    GhostButton {
+                                        Layout.fillWidth: true
+                                        text: "▶ 預覽（開啟資料夾）"
+                                        enabled: editorView.selectedNode !== null
+                                        onClicked: appModel.previewNode(editorView.selectedNode.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 右側畫布
+                    Rectangle {
+                        id: canvasViewport
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: 8
+                        color: cBase
+                        border.color: cSurface1
+                        clip: true
+
+                        // 背景：拖曳平移 / 空白處取消選取
+                        MouseArea {
+                            id: bgMA
+                            anchors.fill: parent
+                            property real startMX: 0
+                            property real startMY: 0
+                            property real startPX: 0
+                            property real startPY: 0
+                            onPressed: (mouse) => {
+                                appModel.selectNone();
+                                startMX = mouse.x; startMY = mouse.y;
+                                startPX = editorView.panX; startPY = editorView.panY;
+                            }
+                            onPositionChanged: (mouse) => {
+                                if (!pressed) return;
+                                editorView.panX = startPX + (mouse.x - startMX);
+                                editorView.panY = startPY + (mouse.y - startMY);
+                            }
+                        }
+
+                        // 縮放（滾輪，以游標為中心）
+                        WheelHandler {
+                            target: null
+                            onWheel: (wheel) => {
+                                var factor = wheel.angleDelta.y > 0 ? 1.1 : 0.9;
+                                var nz = Math.min(2.5, Math.max(0.3, editorView.zoom * factor));
+                                var wx = (wheel.x - editorView.panX) / editorView.zoom;
+                                var wy = (wheel.y - editorView.panY) / editorView.zoom;
+                                editorView.zoom = nz;
+                                editorView.panX = wheel.x - wx * nz;
+                                editorView.panY = wheel.y - wy * nz;
+                            }
+                        }
+
+                        // 世界（平移 + 縮放）
+                        Item {
+                            id: world
+                            x: editorView.panX
+                            y: editorView.panY
+                            scale: editorView.zoom
+                            transformOrigin: Item.TopLeft
+
+                            // 導線層
+                            Canvas {
+                                id: wiresCanvas
+                                x: -5000; y: -5000
+                                width: 20000; height: 20000
+                                onPaint: {
+                                    var ctx = getContext("2d");
+                                    ctx.reset();
+                                    ctx.lineWidth = 2.5;
+                                    for (var i = 0; i < editorView.wires.length; i++) {
+                                        var w = editorView.wires[i];
+                                        var a = editorView.nodeXY(w.from);
+                                        var b = editorView.nodeXY(w.to);
+                                        var p1x = a.x + editorView.nodeW, p1y = a.y + editorView.nodeH / 2;
+                                        var p2x = b.x, p2y = b.y + editorView.nodeH / 2;
+                                        var dx = Math.max(46, Math.abs(p2x - p1x) / 2);
+                                        ctx.strokeStyle = w.selected ? cRed : cBlue;
+                                        ctx.beginPath();
+                                        ctx.moveTo(p1x, p1y);
+                                        ctx.bezierCurveTo(p1x + dx, p1y, p2x - dx, p2y, p2x, p2y);
+                                        ctx.stroke();
+                                    }
+                                    if (editorView.wiring.active) {
+                                        var s = editorView.nodeXY(editorView.wiring.fromId);
+                                        var sx = s.x + editorView.nodeW, sy = s.y + editorView.nodeH / 2;
+                                        var ddx = Math.max(46, Math.abs(editorView.wiring.mx - sx) / 2);
+                                        ctx.strokeStyle = cGreen;
+                                        ctx.beginPath();
+                                        ctx.moveTo(sx, sy);
+                                        ctx.bezierCurveTo(sx + ddx, sy, editorView.wiring.mx - ddx, editorView.wiring.my,
+                                                          editorView.wiring.mx, editorView.wiring.my);
+                                        ctx.stroke();
+                                    }
+                                }
+                            }
+
+                            // 節點
+                            Repeater {
+                                id: nodesRepeater
+                                model: editorView.nodes
+                                delegate: Rectangle {
+                                    id: nodeBox
+                                    required property var modelData
+                                    width: editorView.nodeW
+                                    height: editorView.nodeH
+                                    x: modelData.x
+                                    y: modelData.y
+                                    z: modelData.selected ? 2 : 1
+                                    radius: 8
+                                    color: cMantle
+                                    border.color: modelData.selected ? cBlue : cSurface1
+                                    border.width: modelData.selected ? 2 : 1
+
+                                    onXChanged: { editorView.livePos[modelData.id] = { x: x, y: y }; wiresCanvas.requestPaint(); }
+                                    onYChanged: { editorView.livePos[modelData.id] = { x: x, y: y }; wiresCanvas.requestPaint(); }
+
+                                    ColumnLayout {
+                                        anchors.fill: parent
+                                        anchors.margins: 6
+                                        spacing: 3
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 4
+                                            Text {
+                                                text: modelData.title
+                                                color: cText
+                                                font.pixelSize: 12
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                            Text {
+                                                text: "▶"
+                                                color: cGreen
+                                                font.pixelSize: 11
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    anchors.margins: -3
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: appModel.previewNode(modelData.id)
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 52
+                                            radius: 4
+                                            color: "#11111B"
+                                            clip: true
+                                            Image {
+                                                anchors.fill: parent
+                                                source: modelData.thumb
+                                                fillMode: Image.PreserveAspectCrop
+                                                asynchronous: true
+                                                visible: modelData.thumb.length > 0
+                                            }
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "▣"
+                                                color: cSurface1
+                                                font.pixelSize: 20
+                                                visible: modelData.thumb.length === 0
+                                            }
+                                        }
+
+                                        Text {
+                                            text: formatDuration(modelData.start) + "–" + formatDuration(modelData.end)
+                                                  + " · " + formatDuration(modelData.duration)
+                                            color: cSubtext
+                                            font.pixelSize: 10
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                        Text {
+                                            text: modelData.src.length > 0 ? baseName(modelData.src) : "（無來源）"
+                                            color: cSurface1
+                                            font.pixelSize: 10
+                                            elide: Text.ElideMiddle
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+
+                                    // 輸入 port（左）
+                                    Rectangle {
+                                        x: -6; y: editorView.nodeH / 2 - 6
+                                        width: 12; height: 12; radius: 6
+                                        color: cSurface0
+                                        border.color: cBlue; border.width: 1.5
+                                    }
+                                    // 輸出 port（右）— 從這裡拖出導線
+                                    Rectangle {
+                                        id: outPort
+                                        x: editorView.nodeW - 6; y: editorView.nodeH / 2 - 6
+                                        width: 12; height: 12; radius: 6
+                                        color: cGreen
+                                        border.color: cGreen; border.width: 1.5
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            anchors.margins: -4
+                                            cursorShape: Qt.CrossCursor
+                                            onPressed: {
+                                                editorView.wiring.active = true;
+                                                editorView.wiring.fromId = modelData.id;
+                                            }
+                                            onPositionChanged: (mouse) => {
+                                                var p = mapToItem(world, mouse.x, mouse.y);
+                                                editorView.wiring.mx = p.x;
+                                                editorView.wiring.my = p.y;
+                                                wiresCanvas.requestPaint();
+                                            }
+                                            onReleased: (mouse) => {
+                                                var p = mapToItem(world, mouse.x, mouse.y);
+                                                var target = "";
+                                                for (var i = 0; i < editorView.nodes.length; i++) {
+                                                    var n = editorView.nodes[i];
+                                                    if (p.x >= n.x && p.x <= n.x + editorView.nodeW
+                                                        && p.y >= n.y && p.y <= n.y + editorView.nodeH) {
+                                                        target = n.id; break;
+                                                    }
+                                                }
+                                                var fromId = editorView.wiring.fromId;
+                                                editorView.wiring.active = false;
+                                                editorView.wiring.fromId = "";
+                                                wiresCanvas.requestPaint();
+                                                if (target !== "" && target !== fromId)
+                                                    appModel.connectNodes(fromId, target);
+                                            }
+                                        }
+                                    }
+
+                                    // 節點本體：選取 + 拖曳
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        drag.target: nodeBox
+                                        cursorShape: Qt.SizeAllCursor
+                                        onPressed: (mouse) => appModel.selectNode(
+                                            modelData.id, (mouse.modifiers & Qt.ShiftModifier) !== 0)
+                                        onReleased: appModel.moveNode(modelData.id, nodeBox.x, nodeBox.y)
+                                        z: -1
+                                    }
+                                }
+                            }
+                        }
+
+                        // 操作提示
+                        Text {
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 10
+                            text: "拖曳節點 · 右 port 拉線到目標節點 · 滾輪縮放 · 空白處拖曳平移"
+                            color: cSurface1
+                            font.pixelSize: 10
                         }
                     }
                 }

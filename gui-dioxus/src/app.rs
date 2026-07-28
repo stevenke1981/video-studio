@@ -8,6 +8,7 @@ use crate::backend::downloader::{DownloadOptions, DownloadProgress, Downloader, 
 use crate::backend::media::{MediaInfo, MediaProcessor};
 use crate::backend::playlist::{PlaylistInfo, PlaylistParser};
 use crate::backend::tools::{ToolManager, ToolStatus};
+use crate::ui::editor::Editor;
 use crate::ui::options_bar::OptionsBar;
 use crate::ui::playlist_dialog::PlaylistDialog;
 use crate::ui::progress_panel::ProgressPanel;
@@ -306,6 +307,9 @@ pub fn App() -> Element {
     let result_files: Signal<Vec<String>> = use_signal(Vec::new);
     let media_infos: Signal<Vec<MediaInfo>> = use_signal(Vec::new);
 
+    // Active view: "download" or "editor"
+    let mut view = use_signal(|| "download".to_string());
+
     // ─── Global stop flag ─────────────────────────────────────────────────────
     let stop_flag: Arc<AtomicBool> = use_hook(|| Arc::new(AtomicBool::new(false)));
 
@@ -333,6 +337,11 @@ pub fn App() -> Element {
 
     let on_update_tools = move |_| {
         spawn_tool_update(status_text, tools_ready, log_text, tool_rows, tools_setup_visible);
+    };
+
+    // Sidebar navigation: switch between the download view and the node editor.
+    let on_navigate = move |target: String| {
+        view.set(target);
     };
 
     // Startup dialog: "立即安裝" → hide dialog + run the tool-update flow.
@@ -538,9 +547,15 @@ pub fn App() -> Element {
             // Sidebar
             Sidebar {
                 tools_ready: *tools_ready.read(),
+                view: view.read().clone(),
+                on_navigate: on_navigate,
                 on_update_tools: on_update_tools,
             }
 
+            if *view.read() == "editor" {
+                // Node-based video editor view
+                Editor {}
+            } else {
             // Main content
             div {
                 style: "flex: 1; display: flex; flex-direction: column; padding: 20px; min-width: 0; overflow: hidden;",
@@ -590,6 +605,7 @@ pub fn App() -> Element {
                         video_title: video_title.read().clone(),
                     }
                 }
+            }
             }
 
             // Playlist dialog (modal overlay)

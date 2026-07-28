@@ -31,7 +31,7 @@
       <nav class="nav" aria-label="主要導覽">
         <button type="button" class="nav-btn active" data-view="download">🎬 影音下載</button>
         <button type="button" class="nav-btn" data-view="editor">✂ 節點剪輯</button>
-        <button type="button" class="nav-btn" disabled title="即將推出">🔊 TTS 語音</button>
+        <button type="button" class="nav-btn" data-view="tts">🔊 TTS 語音</button>
         <button type="button" class="nav-btn" disabled title="即將推出">🎤 聲音複製</button>
         <button type="button" class="nav-btn" disabled title="即將推出">📝 字幕工具</button>
       </nav>
@@ -260,6 +260,45 @@
           </div>
           <video id="previewVideo" controls></video>
         </div>
+      </div>
+    </main>
+
+    <!-- ══════════════ TTS view ══════════════ -->
+    <main class="main tts-view" id="ttsView" hidden>
+      <div class="tts-layout">
+        <section class="tts-main">
+          <h2 class="tts-title">🔊 TTS 語音合成</h2>
+          <textarea id="ttsText" class="tts-text" rows="7" placeholder="輸入要合成語音的文字…"></textarea>
+          <div class="tts-row">
+            <label class="tts-label">音色 / Speaker<input id="ttsVoice" type="text" placeholder="例如 Vivian、Serena" /></label>
+          </div>
+          <div class="tts-actions">
+            <button type="button" class="btn btn-primary" id="btnTtsSynth">🔊 合成語音</button>
+            <button type="button" class="btn btn-ghost" id="btnTtsOpenFolder">📂 開啟資料夾</button>
+          </div>
+          <audio id="ttsAudio" controls class="tts-audio"></audio>
+          <div id="ttsStatus" class="tts-status"></div>
+        </section>
+        <aside class="tts-side">
+          <h3 class="tts-side-title">服務設定（存於本 app）</h3>
+          <label class="tts-label">模式
+            <select id="ttsMode">
+              <option value="local">本機（qwen3tts-rs）</option>
+              <option value="api">線上 API</option>
+            </select>
+          </label>
+          <div id="ttsApiFields" hidden>
+            <label class="tts-label">API URL<input id="ttsApiUrl" type="text" placeholder="https://api.example.com" /></label>
+            <label class="tts-label">API Key<input id="ttsApiKey" type="password" placeholder="只存在 app，不存 env" /></label>
+            <label class="tts-label">模型<input id="ttsModel" type="text" placeholder="模型名稱" /></label>
+          </div>
+          <div id="ttsLocalFields">
+            <label class="tts-label">本機命令
+              <textarea id="ttsLocalCmd" rows="5" placeholder="qwen3tts-rs 合成命令，可用 {text} {voice} {output} 佔位符"></textarea>
+            </label>
+          </div>
+          <button type="button" class="btn btn-ghost tts-save" id="btnTtsSave">💾 儲存設定</button>
+        </aside>
       </div>
     </main>
   </div>

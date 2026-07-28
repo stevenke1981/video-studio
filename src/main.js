@@ -5,6 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { initEditor, importFiles } from "./editor.js";
+import { initTts } from "./tts.js";
 
 const PAGE_SIZE = 50;
 const MAX_LOG_LINES = 800;
@@ -712,7 +713,7 @@ async function setupEventListeners() {
 
 /* ---------- wiring ---------- */
 /* ---------- view switching (影音下載 / 節點剪輯) ---------- */
-const VIEWS = { download: "downloadView", editor: "editorView" };
+const VIEWS = { download: "downloadView", editor: "editorView", tts: "ttsView" };
 function switchView(name) {
   for (const [key, id] of Object.entries(VIEWS)) {
     const el = document.getElementById(id);
@@ -722,6 +723,7 @@ function switchView(name) {
     b.classList.toggle("active", b.dataset.view === name);
   });
   if (name === "editor") initEditor();
+  if (name === "tts") initTts();
 }
 
 function bindUi() {

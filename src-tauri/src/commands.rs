@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter};
 use crate::backend::downloader::{DownloadOptions, DownloadProgress, Downloader, OutputFormat, Quality, VideoInfo};
 use crate::backend::media::{ExportSegment, MediaInfo, MediaProcessor, Segment};
 use crate::backend::playlist::{PlaylistInfo, PlaylistParser};
+use crate::backend::settings::{load_settings, save_settings, Settings};
 use crate::backend::tools::{ToolManager, ToolStatusEntry};
 
 /// Global stop flag for download cancellation.
@@ -356,6 +357,92 @@ pub async fn export_concat(segments: Vec<ExportSegment>, format: String) -> Resu
         let output = output_dir.join(format!("export_{}.{}", stamp, ext));
         let result = media.export_concat(&segments, &output, audio_only, |_| {})?;
         Ok(result.display().to_string())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
+
+// ─── Settings (app-local config for TTS / voice-clone / subtitles) ────────────
+
+#[tauri::command]
+pub fn get_settings() -> Settings {
+    load_settings()
+}
+
+#[tauri::command]
+pub fn set_settings(settings: Settings) -> Result<(), String> {
+    save_settings(&settings)
+}
+
+// ─── TTS 語音合成（本機 qwen3tts-rs 命令 或 線上 API）─────────────────────────
+
+#[tauri::command]
+pub async fn tts_synthesize(text: String, voice: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        if text.trim().is_empty() {
+            return Err("請輸入要合成的文字".into());
+        }
+        let settings = load_settings();
+        let cfg = settings.tts;
+        let out_dir = ToolManager::new().output_dir();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let out_path = out_dir.join(format!("tts_{}.wav", stamp));
+
+        if cfg.mode == "api" {
+            if cfg.api_url.is_empty() || cfg.api_key.is_empty() {
+                return Err("API 模式需先設定 API URL 與 API Key".into());
+            }
+            let url = if cfg.api_url.contains("/v1/") {
+                cfg.api_url.clone()
+            } else {
+                format!("{}/v1/audio/speech", cfg.api_url.trim_end_matches('/'))
+            };
+            let client = reqwest::blocking::Client::new();
+            let resp = client
+                .post(&url)
+                .header("Authorization", format!("Bearer {}", cfg.api_key))
+                .header("Content-Type", "application/json")
+                .json(&serde_json::json!({
+                    "model": cfg.model,
+                    "input": text,
+                    "voice": voice,
+                }))
+                .send()
+                .map_err(|e| format!("TTS API 請求失敗: {}", e))?;
+            if !resp.status().is_success() {
+                return Err(format!(
+                    "TTS API 錯誤 ({}): {}",
+                    resp.status(),
+                    resp.text().unwrap_or_default()
+                ));
+            }
+            let bytes = resp.bytes().map_err(|e| format!("讀取音訊失敗: {}", e))?;
+            std::fs::write(&out_path, &bytes).map_err(|e| format!("儲存音訊失敗: {}", e))?;
+        } else {
+            if cfg.local_command.is_empty() {
+                return Err("本機模式需先設定 local_command（qwen3tts-rs 合成命令）".into());
+            }
+            let cmd_str = cfg
+                .local_command
+                .replace("{text}", &text)
+                .replace("{voice}", &voice)
+                .replace("{output}", &out_path.display().to_string());
+            let status = std::process::Command::new("cmd")
+                .args(["/C", &cmd_str])
+                .status()
+                .map_err(|e| format!("執行本機 TTS 失敗: {}", e))?;
+            if !status.success() {
+                return Err(format!("本機 TTS 命令失敗 (exit {})", status));
+            }
+        }
+
+        if !out_path.exists() {
+            return Err("未產生音訊檔".into());
+        }
+        Ok(out_path.display().to_string())
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))?

@@ -1,3 +1,4 @@
+pub mod editor;
 pub mod options_bar;
 pub mod playlist_dialog;
 pub mod progress_panel;
