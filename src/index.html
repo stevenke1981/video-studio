@@ -29,11 +29,11 @@
       </header>
 
       <nav class="nav" aria-label="主要導覽">
-        <button type="button" class="nav-btn active">🎬 影音下載</button>
+        <button type="button" class="nav-btn active" data-view="download">🎬 影音下載</button>
+        <button type="button" class="nav-btn" data-view="editor">✂ 節點剪輯</button>
         <button type="button" class="nav-btn" disabled title="即將推出">🔊 TTS 語音</button>
         <button type="button" class="nav-btn" disabled title="即將推出">🎤 聲音複製</button>
         <button type="button" class="nav-btn" disabled title="即將推出">📝 字幕工具</button>
-        <button type="button" class="nav-btn" disabled title="即將推出">🧰 工具箱</button>
       </nav>
 
       <footer class="sidebar-footer">
@@ -52,7 +52,7 @@
     </aside>
 
     <!-- ══════════════ Main ══════════════ -->
-    <main class="main">
+    <main class="main" id="downloadView">
 
       <!-- URL input -->
       <section class="card url-card" aria-label="影片網址">
@@ -197,6 +197,51 @@
         </div>
         <div class="result-body" id="resultBody"></div>
       </section>
+    </main>
+
+    <!-- ══════════════ Node editor view ══════════════ -->
+    <main class="main editor-view" id="editorView" hidden>
+      <div class="editor-toolbar">
+        <button type="button" class="btn btn-ghost" id="btnImportMedia">📥 匯入影片</button>
+        <span class="toolbar-sep" aria-hidden="true"></span>
+        <button type="button" class="btn btn-ghost" id="btnAddNode">＋ 新增節點</button>
+        <button type="button" class="btn btn-ghost" id="btnDeleteSel">🗑 刪除選取</button>
+        <button type="button" class="btn btn-ghost" id="btnResetGraph">↺ 重置</button>
+        <span class="editor-spacer"></span>
+        <span class="editor-hint">拖曳節點 · 右 port 拉線到左 port · 滾輪縮放 · Delete 刪除 · 可拖放檔案到畫布</span>
+        <select id="exportFormat" class="export-format" title="匯出格式">
+          <option value="mp4">MP4</option>
+          <option value="mkv">MKV</option>
+          <option value="mov">MOV</option>
+        </select>
+        <button type="button" class="btn btn-primary" id="btnExportVideo">⬇ 匯出影片</button>
+      </div>
+      <div class="editor-body">
+        <aside class="editor-side">
+          <div class="side-section">
+            <div class="side-title">來源影片</div>
+            <input id="srcPathInput" class="side-input" placeholder="貼上影片路徑後按 Enter" spellcheck="false" />
+            <p class="side-hint">或點「匯入影片」選擇檔案，也可直接拖放檔案到畫布。</p>
+            <ul id="sourcesList" class="sources-list"></ul>
+          </div>
+          <div class="side-section">
+            <div class="side-title">分割（對選取的來源）</div>
+            <select id="splitMethod" class="side-input">
+              <option value="interval">固定時間間隔</option>
+              <option value="chapters">依章節</option>
+              <option value="scenes">場景偵測</option>
+              <option value="ranges">手動時間範圍</option>
+            </select>
+            <div id="splitParams" class="split-params"></div>
+            <button type="button" class="btn btn-ghost split-btn" id="btnDoSplit">✂ 分割成節點</button>
+          </div>
+        </aside>
+        <div id="nodeCanvas">
+          <div id="nodeWorld">
+            <svg id="wireLayer" width="20000" height="20000"></svg>
+          </div>
+        </div>
+      </div>
     </main>
   </div>
 

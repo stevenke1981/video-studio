@@ -1,10 +1,11 @@
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::backend::downloader::{DownloadOptions, DownloadProgress, Downloader, OutputFormat, Quality, VideoInfo};
-use crate::backend::media::{MediaInfo, MediaProcessor};
+use crate::backend::media::{ExportSegment, MediaInfo, MediaProcessor, Segment};
 use crate::backend::playlist::{PlaylistInfo, PlaylistParser};
 use crate::backend::tools::{ToolManager, ToolStatusEntry};
 
@@ -279,4 +280,80 @@ pub fn open_containing_folder(path: String) -> Result<(), String> {
         .filter(|p| !p.as_os_str().is_empty())
         .ok_or_else(|| format!("無法取得所在資料夾：{}", path))?;
     open::that(parent).map_err(|e| format!("開啟資料夾失敗: {}", e))
+}
+
+// ─── Node editor: splitting (P2) ──────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn split_by_chapters(path: String) -> Result<Vec<Segment>, String> {
+    tokio::task::spawn_blocking(move || {
+        let media = MediaProcessor::new(ToolManager::new());
+        let chapters = media.chapters_from_file(Path::new(&path))?;
+        Ok(MediaProcessor::segments_from_chapters(&chapters))
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
+
+#[tauri::command]
+pub fn split_by_ranges(ranges: Vec<(f64, f64)>) -> Result<Vec<Segment>, String> {
+    Ok(MediaProcessor::segments_from_ranges(&ranges))
+}
+
+#[tauri::command]
+pub async fn split_by_scenes(path: String, threshold: f32) -> Result<Vec<Segment>, String> {
+    tokio::task::spawn_blocking(move || {
+        let media = MediaProcessor::new(ToolManager::new());
+        let p = Path::new(&path);
+        let duration = media.duration(p)?;
+        let times = media.detect_scenes(p, threshold)?;
+        Ok(MediaProcessor::segments_from_scene_times(&times, duration))
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
+
+#[tauri::command]
+pub async fn split_by_interval(path: String, interval: f64) -> Result<Vec<Segment>, String> {
+    tokio::task::spawn_blocking(move || {
+        let media = MediaProcessor::new(ToolManager::new());
+        let duration = media.duration(Path::new(&path))?;
+        Ok(MediaProcessor::segments_from_interval(duration, interval))
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
+
+// ─── Node editor: thumbnails + export (P3/P4) ─────────────────────────────────
+
+#[tauri::command]
+pub async fn extract_thumbnails(path: String, times: Vec<f64>) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        Ok(MediaProcessor::new(ToolManager::new()).extract_thumbnails(Path::new(&path), &times))
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
+
+#[tauri::command]
+pub async fn export_concat(segments: Vec<ExportSegment>, format: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let mgr = ToolManager::new();
+        let media = MediaProcessor::new(mgr.clone());
+        let output_dir = mgr.output_dir();
+        let ext = match format.as_str() {
+            "mkv" => "mkv",
+            "mov" => "mov",
+            _ => "mp4",
+        };
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let output = output_dir.join(format!("export_{}.{}", stamp, ext));
+        let result = media.export_concat(&segments, &output, |_| {})?;
+        Ok(result.display().to_string())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
 }

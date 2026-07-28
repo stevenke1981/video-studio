@@ -4,6 +4,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { initEditor, importFiles } from "./editor.js";
 
 const PAGE_SIZE = 50;
 const MAX_LOG_LINES = 800;
@@ -586,6 +587,15 @@ function renderResultPanel(files) {
       }
     });
 
+    const sendBtn = document.createElement("button");
+    sendBtn.type = "button";
+    sendBtn.className = "result-send";
+    sendBtn.textContent = "✂ 送入節點編輯器";
+    sendBtn.addEventListener("click", async () => {
+      await importFiles([path]);
+      switchView("editor");
+    });
+
     const meta = document.createElement("dl");
     meta.className = "result-meta";
     const loading = document.createElement("div");
@@ -593,7 +603,7 @@ function renderResultPanel(files) {
     loading.textContent = "讀取影片資訊中…";
     meta.appendChild(loading);
 
-    item.append(fileBtn, meta);
+    item.append(fileBtn, sendBtn, meta);
     els.resultBody.appendChild(item);
 
     probeAndFill(path, meta);
@@ -701,7 +711,23 @@ async function setupEventListeners() {
 }
 
 /* ---------- wiring ---------- */
+/* ---------- view switching (影音下載 / 節點剪輯) ---------- */
+const VIEWS = { download: "downloadView", editor: "editorView" };
+function switchView(name) {
+  for (const [key, id] of Object.entries(VIEWS)) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = key !== name;
+  }
+  document.querySelectorAll(".nav-btn[data-view]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === name);
+  });
+  if (name === "editor") initEditor();
+}
+
 function bindUi() {
+  document.querySelectorAll(".nav-btn[data-view]").forEach((b) => {
+    b.addEventListener("click", () => switchView(b.dataset.view));
+  });
   els.btnFetchInfo.addEventListener("click", fetchInfo);
   els.btnDownload.addEventListener("click", onDownloadClick);
   els.btnOpenFolder.addEventListener("click", async () => {
