@@ -24,6 +24,8 @@ pub fn run() {
             commands::get_settings,
             commands::set_settings,
             commands::tts_synthesize,
+            commands::voice_clone_synthesize,
+            commands::asr_transcribe,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Video Studio 全能影音下載器");

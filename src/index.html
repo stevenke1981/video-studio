@@ -32,8 +32,8 @@
         <button type="button" class="nav-btn active" data-view="download">🎬 影音下載</button>
         <button type="button" class="nav-btn" data-view="editor">✂ 節點剪輯</button>
         <button type="button" class="nav-btn" data-view="tts">🔊 TTS 語音</button>
-        <button type="button" class="nav-btn" disabled title="即將推出">🎤 聲音複製</button>
-        <button type="button" class="nav-btn" disabled title="即將推出">📝 字幕工具</button>
+        <button type="button" class="nav-btn" data-view="voice">🎤 聲音複製</button>
+        <button type="button" class="nav-btn" data-view="subs">📝 字幕工具</button>
       </nav>
 
       <footer class="sidebar-footer">
@@ -298,6 +298,81 @@
             </label>
           </div>
           <button type="button" class="btn btn-ghost tts-save" id="btnTtsSave">💾 儲存設定</button>
+        </aside>
+      </div>
+    </main>
+
+    <!-- ══════════════ Voice clone view ══════════════ -->
+    <main class="main tts-view" id="voiceView" hidden>
+      <div class="tts-layout">
+        <section class="tts-main">
+          <h2 class="tts-title">🎤 聲音複製</h2>
+          <label class="tts-label">參考音訊檔路徑（24kHz WAV）<input id="voiceRefAudio" type="text" placeholder="C:\path\to\reference.wav" /></label>
+          <label class="tts-label">參考音訊文字（建議填，提升相似度）<input id="voiceRefText" type="text" placeholder="參考音訊說的內容" /></label>
+          <textarea id="voiceText" class="tts-text" rows="6" placeholder="輸入要用該聲音合成的文字…"></textarea>
+          <div class="tts-actions">
+            <button type="button" class="btn btn-primary" id="btnVoiceSynth">🎤 複製並合成</button>
+            <button type="button" class="btn btn-ghost" id="btnVoiceOpenFolder">📂 開啟資料夾</button>
+          </div>
+          <audio id="voiceAudio" controls class="tts-audio"></audio>
+          <div id="voiceStatus" class="tts-status"></div>
+        </section>
+        <aside class="tts-side">
+          <h3 class="tts-side-title">服務設定（存於本 app）</h3>
+          <label class="tts-label">模式
+            <select id="voiceMode">
+              <option value="local">本機（qwen3tts-rs Voice Clone）</option>
+              <option value="api">線上 API</option>
+            </select>
+          </label>
+          <div id="voiceApiFields" hidden>
+            <label class="tts-label">API URL<input id="voiceApiUrl" type="text" placeholder="https://api.example.com/clone" /></label>
+            <label class="tts-label">API Key<input id="voiceApiKey" type="password" placeholder="只存在 app，不存 env" /></label>
+            <label class="tts-label">模型<input id="voiceModel" type="text" placeholder="模型名稱" /></label>
+          </div>
+          <div id="voiceLocalFields">
+            <label class="tts-label">本機命令
+              <textarea id="voiceLocalCmd" rows="5" placeholder="qwen3tts-rs Voice Clone 命令，可用 {reference_audio} {reference_text} {text} {output}"></textarea>
+            </label>
+          </div>
+          <button type="button" class="btn btn-ghost tts-save" id="btnVoiceSave">💾 儲存設定</button>
+        </aside>
+      </div>
+    </main>
+
+    <!-- ══════════════ Subtitles view ══════════════ -->
+    <main class="main tts-view" id="subsView" hidden>
+      <div class="tts-layout">
+        <section class="tts-main">
+          <h2 class="tts-title">📝 字幕工具</h2>
+          <label class="tts-label">媒體檔路徑<input id="subsMediaPath" type="text" placeholder="C:\path\to\video.mp4" /></label>
+          <div class="tts-actions">
+            <button type="button" class="btn btn-primary" id="btnSubsTranscribe">📝 產生字幕</button>
+            <button type="button" class="btn btn-ghost" id="btnSubsCopy">📋 複製 SRT</button>
+          </div>
+          <textarea id="subsOutput" class="tts-text subs-output" rows="16" placeholder="轉錄產生的 SRT 字幕會顯示在這裡…"></textarea>
+          <div id="subsStatus" class="tts-status"></div>
+        </section>
+        <aside class="tts-side">
+          <h3 class="tts-side-title">服務設定（存於本 app）</h3>
+          <label class="tts-label">模式
+            <select id="subsMode">
+              <option value="local">本機（qwen3-asr）</option>
+              <option value="api">線上 API</option>
+            </select>
+          </label>
+          <div id="subsApiFields" hidden>
+            <label class="tts-label">API URL<input id="subsApiUrl" type="text" placeholder="https://api.example.com/asr" /></label>
+            <label class="tts-label">API Key<input id="subsApiKey" type="password" placeholder="只存在 app，不存 env" /></label>
+            <label class="tts-label">模型<input id="subsModel" type="text" placeholder="模型名稱" /></label>
+          </div>
+          <div id="subsLocalFields">
+            <label class="tts-label">本機服務 URL<input id="subsLocalUrl" type="text" placeholder="http://localhost:8000/transcribe" /></label>
+            <label class="tts-label">或本機命令
+              <textarea id="subsLocalCmd" rows="4" placeholder="如 whisper.cpp 命令，可用 {input} {output}"></textarea>
+            </label>
+          </div>
+          <button type="button" class="btn btn-ghost tts-save" id="btnSubsSave">💾 儲存設定</button>
         </aside>
       </div>
     </main>

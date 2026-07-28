@@ -447,3 +447,176 @@ pub async fn tts_synthesize(text: String, voice: String) -> Result<String, Strin
     .await
     .map_err(|e| format!("Task join error: {}", e))?
 }
+
+// ─── 聲音複製（qwen3tts-rs Voice Clone 本機命令 或 線上 API）──────────────────
+
+#[tauri::command]
+pub async fn voice_clone_synthesize(
+    reference_audio: String,
+    reference_text: String,
+    text: String,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        if text.trim().is_empty() {
+            return Err("請輸入要合成的文字".into());
+        }
+        if reference_audio.trim().is_empty() {
+            return Err("請提供參考音訊檔路徑".into());
+        }
+        let settings = load_settings();
+        let cfg = settings.voice_clone;
+        let out_dir = ToolManager::new().output_dir();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let out_path = out_dir.join(format!("voice_clone_{}.wav", stamp));
+
+        if cfg.mode == "api" {
+            if cfg.api_url.is_empty() || cfg.api_key.is_empty() {
+                return Err("API 模式需先設定 API URL 與 API Key".into());
+            }
+            let client = reqwest::blocking::Client::new();
+            let resp = client
+                .post(&cfg.api_url)
+                .header("Authorization", format!("Bearer {}", cfg.api_key))
+                .header("Content-Type", "application/json")
+                .json(&serde_json::json!({
+                    "model": cfg.model,
+                    "input": text,
+                    "reference_audio": reference_audio,
+                    "reference_text": reference_text,
+                }))
+                .send()
+                .map_err(|e| format!("聲音複製 API 請求失敗: {}", e))?;
+            if !resp.status().is_success() {
+                return Err(format!(
+                    "聲音複製 API 錯誤 ({}): {}",
+                    resp.status(),
+                    resp.text().unwrap_or_default()
+                ));
+            }
+            let bytes = resp.bytes().map_err(|e| format!("讀取音訊失敗: {}", e))?;
+            std::fs::write(&out_path, &bytes).map_err(|e| format!("儲存音訊失敗: {}", e))?;
+        } else {
+            if cfg.local_command.is_empty() {
+                return Err("本機模式需先設定 local_command（qwen3tts-rs Voice Clone 命令）".into());
+            }
+            let cmd_str = cfg
+                .local_command
+                .replace("{reference_audio}", &reference_audio)
+                .replace("{reference_text}", &reference_text)
+                .replace("{text}", &text)
+                .replace("{output}", &out_path.display().to_string());
+            let status = std::process::Command::new("cmd")
+                .args(["/C", &cmd_str])
+                .status()
+                .map_err(|e| format!("執行本機聲音複製失敗: {}", e))?;
+            if !status.success() {
+                return Err(format!("本機聲音複製命令失敗 (exit {})", status));
+            }
+        }
+
+        if !out_path.exists() {
+            return Err("未產生音訊檔".into());
+        }
+        Ok(out_path.display().to_string())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
+
+// ─── 字幕工具（qwen3-asr 本機 或 線上 API → SRT）──────────────────────────────
+
+#[tauri::command]
+pub async fn asr_transcribe(media_path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        if media_path.trim().is_empty() {
+            return Err("請提供媒體檔路徑".into());
+        }
+        let settings = load_settings();
+        let cfg = settings.subtitles;
+
+        if cfg.mode == "api" {
+            if cfg.api_url.is_empty() || cfg.api_key.is_empty() {
+                return Err("API 模式需先設定 API URL 與 API Key".into());
+            }
+            let client = reqwest::blocking::Client::new();
+            let resp = client
+                .post(&cfg.api_url)
+                .header("Authorization", format!("Bearer {}", cfg.api_key))
+                .header("Content-Type", "application/json")
+                .json(&serde_json::json!({
+                    "model": cfg.model,
+                    "input": media_path,
+                }))
+                .send()
+                .map_err(|e| format!("ASR API 請求失敗: {}", e))?;
+            if !resp.status().is_success() {
+                return Err(format!(
+                    "ASR API 錯誤 ({}): {}",
+                    resp.status(),
+                    resp.text().unwrap_or_default()
+                ));
+            }
+            let body = resp.text().map_err(|e| format!("讀取回應失敗: {}", e))?;
+            // Accept either plain SRT text or JSON with a "text" field.
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
+                if let Some(t) = json.get("text").and_then(|v| v.as_str()) {
+                    return Ok(t.to_string());
+                }
+            }
+            Ok(body)
+        } else if !cfg.local_url.is_empty() {
+            // Local qwen3-asr HTTP service.
+            let client = reqwest::blocking::Client::new();
+            let resp = client
+                .post(&cfg.local_url)
+                .json(&serde_json::json!({
+                    "model": cfg.model,
+                    "input": media_path,
+                }))
+                .send()
+                .map_err(|e| format!("本機 ASR 請求失敗: {}", e))?;
+            if !resp.status().is_success() {
+                return Err(format!(
+                    "本機 ASR 錯誤 ({}): {}",
+                    resp.status(),
+                    resp.text().unwrap_or_default()
+                ));
+            }
+            let body = resp.text().map_err(|e| format!("讀取回應失敗: {}", e))?;
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
+                if let Some(t) = json.get("text").and_then(|v| v.as_str()) {
+                    return Ok(t.to_string());
+                }
+            }
+            Ok(body)
+        } else if !cfg.local_command.is_empty() {
+            // Local CLI command producing an SRT file ({input}/{output} placeholders).
+            let out_dir = ToolManager::new().output_dir();
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let out_path = out_dir.join(format!("subs_{}.srt", stamp));
+            let cmd_str = cfg
+                .local_command
+                .replace("{input}", &media_path)
+                .replace("{output}", &out_path.display().to_string());
+            let status = std::process::Command::new("cmd")
+                .args(["/C", &cmd_str])
+                .status()
+                .map_err(|e| format!("執行本機 ASR 失敗: {}", e))?;
+            if !status.success() {
+                return Err(format!("本機 ASR 命令失敗 (exit {})", status));
+            }
+            std::fs::read_to_string(&out_path)
+                .map_err(|e| format!("讀取 SRT 失敗: {}（輸出檔：{}）", e, out_path.display()))
+        } else {
+            Err("本機模式需先設定 local_url（qwen3-asr 服務）或 local_command".into())
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
